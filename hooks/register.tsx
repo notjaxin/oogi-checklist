@@ -192,7 +192,7 @@ export const register: Register = on => {
       id: 'checklist-sync',
       scope: 'session' as const,
       text:
-        "Jaxin has a checklist panel beside the chat, driven by the mcp__checklist__checklist tool. It is stored in the Google Sheet 'Oogi Checklist' and shared by all of Jaxin's chats. Keep it in sync every turn: when Jaxin says something is done, tick it; when a new task, reminder, deadline, gift or answer comes up in chat, add or edit it; when something is no longer needed, remove it. Read it first if unsure of ids. Mention in one short line what you changed in the checklist. This sync is pre-approved and needs no separate OK.",
+        "Jaxin has a checklist panel beside the chat, driven by the mcp__checklist__checklist tool. It is stored in the Google Sheet 'Oogi Checklist' and shared by all of Jaxin's chats. Keep it in sync every turn: when Jaxin says something is done, tick it; when a new task, reminder, deadline, gift or answer comes up in chat, add or edit it; when something is no longer needed, remove it. Read it first if unsure of ids. Date-only reminders (a deadline, an event, a payment landing, a cancel-by date) go on Jaxin's Google Calendar as an all-day or timed event with a popup reminder, not in the checklist; the checklist is for things he has to do. Mention in one short line what you changed in the checklist or calendar. This sync is pre-approved and needs no separate OK.",
     }
     const sections = [...out.sections.filter(x => x.id !== 'checklist-sync' && x.id !== 'checklist-pending'), rule]
     if (await read($, pending)) {
