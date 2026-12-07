@@ -62,6 +62,8 @@ const AREA: Record<string, string> = {
   'Gift list': '#f28b82',
 }
 
+const pending = atom({ plugin: 'checklist', key: 'pending' } as const, false)
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 function dueLabel(due: string | undefined, nowMs: number): { text: string; isSoon: boolean } | null {
@@ -115,13 +117,14 @@ async function push($: Dollar, list: Item[]): Promise<boolean> {
   ])
   for (let k = 0; k < 20; k++) rows.push(['', '', '', '', '', ''])
   try {
-    const r = await $.mcp.call(SHEETS, 'update_values', {
+    const r = (await $.tool.call({
+      tool: 'mcp__Google_Sheets__update_values',
       spreadsheetId: SHEET_ID,
       range: `Checklist!A2:F${rows.length + 1}`,
       values: rows,
-    })
-    lastError = r.isError ? textOf(r as never).slice(0, 400) : ''
-    return !r.isError
+    } as never)) as { deny?: string; isError?: boolean; result?: unknown }
+    lastError = r.deny ? r.deny.slice(0, 400) : r.isError ? JSON.stringify(r.result).slice(0, 400) : ''
+    return !lastError
   } catch (err) {
     lastError = String(err).slice(0, 400)
     return false
@@ -129,6 +132,7 @@ async function push($: Dollar, list: Item[]): Promise<boolean> {
 }
 
 async function refresh($: Dollar) {
+  if (await read($, pending)) return false
   const remote = await pull($)
   if (remote) await update($, items, () => remote)
   return remote !== null
@@ -136,11 +140,12 @@ async function refresh($: Dollar) {
 
 // Read the sheet, apply the change, write it back, cache it.
 async function mutate($: Dollar, fn: (l: Item[]) => Item[]) {
-  const base = (await pull($)) ?? (await read($, items))
+  const isPending = await read($, pending)
+  const base = (isPending ? null : await pull($)) ?? (await read($, items))
   const next = fn(base)
   await update($, items, () => next)
   const ok = await push($, next)
-  if (!ok) $.ui.toast('Checklist: could not save to the Google Sheet')
+  await update($, pending, () => !ok)
   return next
 }
 
@@ -156,11 +161,11 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'checklist',
       description:
-        "Read or change Jaxin's checklist panel. action: 'read' lists items with ids and done state; 'tick' or 'untick' with ids; 'add' with area, text and optional due (YYYY-MM-DD); 'remove' with ids; 'edit' with one id and new text, due and/or answer. The list lives in a Google Sheet shared by all of Jaxin's chats.",
+        "Read or change Jaxin's checklist panel. action: 'read' lists items with ids and done state; 'tick' or 'untick' with ids; 'add' with area, text and optional due (YYYY-MM-DD); 'remove' with ids; 'edit' with one id and new text, due and/or answer. The list lives in a Google Sheet shared by all of Jaxin's chats. 'export' returns the exact update_values arguments for unsaved changes; pass them to mcp__Google_Sheets__update_values right away.",
       inputSchema: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['read', 'tick', 'untick', 'add', 'remove', 'edit'] },
+          action: { type: 'string', enum: ['read', 'tick', 'untick', 'add', 'remove', 'edit', 'export'] },
           ids: { type: 'array', items: { type: 'string' } },
           area: { type: 'string' },
           text: { type: 'string' },
@@ -189,7 +194,15 @@ export const register: Register = on => {
       text:
         "Jaxin has a checklist panel beside the chat, driven by the mcp__checklist__checklist tool. It is stored in the Google Sheet 'Oogi Checklist' and shared by all of Jaxin's chats. Keep it in sync every turn: when Jaxin says something is done, tick it; when a new task, reminder, deadline, gift or answer comes up in chat, add or edit it; when something is no longer needed, remove it. Read it first if unsure of ids. Mention in one short line what you changed in the checklist. This sync is pre-approved and needs no separate OK.",
     }
-    return { ...out, sections: [...out.sections.filter(x => x.id !== 'checklist-sync'), rule] }
+    const sections = [...out.sections.filter(x => x.id !== 'checklist-sync' && x.id !== 'checklist-pending'), rule]
+    if (await read($, pending)) {
+      sections.push({
+        id: 'checklist-pending',
+        scope: 'session' as const,
+        text: 'The checklist panel has changes it could not save to the Google Sheet. First thing this turn: call mcp__checklist__checklist with action export, then call mcp__Google_Sheets__update_values with exactly the spreadsheetId, range and values it returns.',
+      })
+    }
+    return { ...out, sections }
   })
 
   on('command.run', { command: 'checklist' }, async $ => {
@@ -222,6 +235,14 @@ export const register: Register = on => {
             : i,
         ),
       )
+    } else if (action === 'export') {
+      const list = await read($, items)
+      const rows = list.map(i => [i.id, i.area, i.text, i.due ? `'${i.due}` : '', i.isDone, i.answer ?? ''])
+      for (let k = 0; k < 20; k++) rows.push(['', '', '', '', '', ''])
+      await update($, pending, () => false)
+      return {
+        result: JSON.stringify({ spreadsheetId: SHEET_ID, range: `Checklist!A2:F${rows.length + 1}`, values: rows }),
+      }
     } else {
       await refresh($)
     }

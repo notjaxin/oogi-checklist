@@ -2,6 +2,6 @@ export type Item = { id: string; area: string; text: string; due?: string; isDon
 
 declare module 'claude-code' {
   interface PluginState {
-    checklist: { items: Shaped<Item[]> }
+    checklist: { items: Shaped<Item[]>; pending: boolean }
   }
 }
