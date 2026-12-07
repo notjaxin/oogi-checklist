@@ -1,0 +1,1 @@
+{ "name": "checklist", "version": "0.1.0", "description": "Jaxin's tickable checklist in a panel beside the chat", "types": "./types/index.d.ts" }

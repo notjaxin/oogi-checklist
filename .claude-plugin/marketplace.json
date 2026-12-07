@@ -1,0 +1,5 @@
+{
+  "name": "oogi",
+  "owner": { "name": "notjaxin" },
+  "plugins": [{ "name": "checklist", "source": "./" }]
+}
