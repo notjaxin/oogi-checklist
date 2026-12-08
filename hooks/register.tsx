@@ -277,7 +277,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Input, Progress, Link } = $.ui.resolve(e)
+    const { Box, Text, Button, Input, Link } = $.ui.resolve(e)
     const list = await read($, items)
     const goalList = await read($, goals)
     const nowMs = await $.clock.now()
@@ -285,6 +285,15 @@ export const register: Register = on => {
     const areas = [...new Set(list.map(i => i.area))]
     const money = (u: string) => u.includes('$')
     const fmt = (n: number, u: string) => (money(u) ? `$${n.toLocaleString('en-CA')}` : String(n))
+    // Thin bar drawn from two Boxes: a dim track and a coloured fill.
+    const bar = (frac: number, color: string, key: string) => {
+      const pct = Math.max(0, Math.min(100, Math.round(frac * 100)))
+      return (
+        <Box key={`bar-${key}`} flexDirection="row" height={1} backgroundColor="#3b4048" width="100%">
+          {pct > 0 && <Box width={`${pct}%`} height={1} backgroundColor={color} />}
+        </Box>
+      )
+    }
 
     const answer = (id: string, value: string) =>
       mutate($, l =>
@@ -305,44 +314,32 @@ export const register: Register = on => {
           </Text>
           <Button key="refresh" label="Refresh" onPress={() => void refresh($)} />
           </Box>
-          <Box marginTop={1}>
-            <Progress
-              label="Checklist done"
-              value={done}
-              max={Math.max(1, list.length)}
-              valueText={`${list.length ? Math.round((done / list.length) * 100) : 0}%`}
-              color={DONE}
-            />
-          </Box>
+          {bar(list.length ? done / list.length : 0, DONE, 'done')}
         </Box>
         {goalList.length > 0 && (
-          <Box flexDirection="column" borderStyle="round" borderColor="#8a8f98" paddingX={1} paddingY={1} gap={1}>
+          <Box flexDirection="column" borderStyle="round" borderColor="#8a8f98" paddingX={1}>
             <Box flexDirection="row" justifyContent="space-between">
-              <Text weight="bold">{'◎ '}Goals</Text>
+              <Text weight="bold" size="footnote">{'◎ '}GOALS</Text>
               <Link href={LOG_URL} label="Daily log" />
             </Box>
             {goalList.map((g, k) => {
-              const tint = GOAL_TINT[k % GOAL_TINT.length]
+              const tint = GOAL_TINT[k % GOAL_TINT.length] ?? DONE
               const d = dueLabel(g.deadline, nowMs)
               const hasTarget = g.target > 0
-              const pct = hasTarget ? Math.min(100, Math.round((g.now / g.target) * 100)) : 0
+              const right = hasTarget ? `${fmt(g.now, g.unit)}/${fmt(g.target, g.unit)}` : 'no target'
               return (
-                <Box key={`goal-${k}`} flexDirection="column">
+                <Box key={`goal-${k}`} flexDirection="column" marginTop={1}>
                   <Box flexDirection="row" justifyContent="space-between">
-                    <Text weight="semibold">{g.name}</Text>
+                    <Text size="footnote">{g.name}</Text>
                     <Text size="footnote" color={tint}>
-                      {hasTarget ? `${fmt(g.now, g.unit)} / ${fmt(g.target, g.unit)} ${money(g.unit) ? '' : g.unit}`.trim() : 'set a target'}
+                      {right}{d ? `  ·  ${d.text.split(' · ').pop()}` : ''}
                     </Text>
                   </Box>
-                  {hasTarget ? (
-                    <Progress label={g.name} value={g.now} max={g.target} valueText={`${pct}%`} color={tint} />
-                  ) : (
-                    <Text dimColor size="footnote">No target yet, tell Oogi a number</Text>
-                  )}
-                  {d && <Text dimColor size="footnote">{d.text === 'today' ? 'due today' : `by ${d.text}`}</Text>}
+                  {bar(hasTarget ? g.now / g.target : 0, tint, g.name)}
                 </Box>
               )
             })}
+            <Box height={1} />
           </Box>
         )}
         {areas.map(area => {
