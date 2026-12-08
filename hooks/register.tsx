@@ -277,7 +277,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Input, Link } = $.ui.resolve(e)
+    const { Box, Text, Button, Input, Link, Progress } = $.ui.resolve(e)
     const list = await read($, items)
     const goalList = await read($, goals)
     const nowMs = await $.clock.now()
@@ -285,15 +285,10 @@ export const register: Register = on => {
     const areas = [...new Set(list.map(i => i.area))]
     const money = (u: string) => u.includes('$')
     const fmt = (n: number, u: string) => (money(u) ? `$${n.toLocaleString('en-CA')}` : String(n))
-    // Thin bar drawn from two Boxes: a dim track and a coloured fill.
-    const bar = (frac: number, color: string, key: string) => {
-      const pct = Math.max(0, Math.min(100, Math.round(frac * 100)))
-      return (
-        <Box key={`bar-${key}`} flexDirection="row" height={1} backgroundColor="#3b4048" width="100%">
-          {pct > 0 && <Box width={`${pct}%`} height={1} backgroundColor={color} />}
-        </Box>
-      )
-    }
+    // The surface's own thin bar; label and figure are drawn on its line.
+    const bar = (label: string, value: number, max: number, text: string, color: string) => (
+      <Progress key={`bar-${label}`} label={label} value={value} max={Math.max(1, max)} valueText={text} color={color} />
+    )
 
     const answer = (id: string, value: string) =>
       mutate($, l =>
@@ -314,7 +309,7 @@ export const register: Register = on => {
           </Text>
           <Button key="refresh" label="Refresh" onPress={() => void refresh($)} />
           </Box>
-          {bar(list.length ? done / list.length : 0, DONE, 'done')}
+          <Box marginTop={1}>{bar('Done', done, list.length, `${done}/${list.length}`, DONE)}</Box>
         </Box>
         {goalList.length > 0 && (
           <Box flexDirection="column" borderStyle="round" borderColor="#8a8f98" paddingX={1}>
@@ -328,18 +323,12 @@ export const register: Register = on => {
               const hasTarget = g.target > 0
               const right = hasTarget ? `${fmt(g.now, g.unit)}/${fmt(g.target, g.unit)}` : 'no target'
               return (
-                <Box key={`goal-${k}`} flexDirection="column" marginTop={1}>
-                  <Box flexDirection="row" justifyContent="space-between">
-                    <Text size="footnote">{g.name}</Text>
-                    <Text size="footnote" color={tint}>
-                      {right}{d ? `  ·  ${d.text.split(' · ').pop()}` : ''}
-                    </Text>
-                  </Box>
-                  {bar(hasTarget ? g.now / g.target : 0, tint, g.name)}
+                <Box key={`goal-${k}`} marginTop={1}>
+                  {bar(g.name, hasTarget ? g.now : 0, hasTarget ? g.target : 1, `${right}${d ? ` · ${d.text.split(' · ').pop()}` : ''}`, tint)}
                 </Box>
               )
             })}
-            <Box height={1} />
+            <Box marginBottom={1} />
           </Box>
         )}
         {areas.map(area => {
