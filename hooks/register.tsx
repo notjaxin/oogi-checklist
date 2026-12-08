@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Item } from '../types'
+import type { Goal, Item } from '../types'
 
 const PANE = 'checklist'
 const TITLE = 'Checklist'
@@ -63,6 +63,9 @@ const AREA: Record<string, string> = {
 }
 
 const pending = atom({ plugin: 'checklist', key: 'pending' } as const, false)
+const goals = atom({ plugin: 'checklist', key: 'goals' } as const, [] as Goal[], { shape: 'goals-1' })
+const GOAL_TINT = ['#f2a65a', '#7fa7f5', '#6fcf97', '#e9c46a', '#e58fc4', '#5ec4b6']
+const LOG_URL = 'https://docs.google.com/document/d/1jD0kvkKh52tCK2k5Nbg2FDE3ltCw_w6kQ2iqNKO-Dhs/edit'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -131,7 +134,30 @@ async function push($: Dollar, list: Item[]): Promise<boolean> {
   }
 }
 
+async function pullGoals($: Dollar): Promise<Goal[] | null> {
+  try {
+    const r = await $.mcp.call(SHEETS, 'get_values', { spreadsheetId: SHEET_ID, range: 'Goals!A2:F30' })
+    if (r.isError) return null
+    const parsed = JSON.parse(textOf(r as never)) as { values?: string[][] }
+    const num = (v: unknown) => Number(String(v ?? '').replace(/[$,\s]/g, '')) || 0
+    return (parsed.values ?? [])
+      .filter(row => row[0])
+      .map(row => ({
+        name: String(row[0]),
+        now: num(row[1]),
+        target: num(row[2]),
+        unit: String(row[3] ?? ''),
+        deadline: row[4] ? String(row[4]).replace(/^'/, '') : undefined,
+        note: row[5] ? String(row[5]) : undefined,
+      }))
+  } catch {
+    return null
+  }
+}
+
 async function refresh($: Dollar) {
+  const g = await pullGoals($)
+  if (g) await update($, goals, () => g)
   if (await read($, pending)) return false
   const remote = await pull($)
   if (remote) await update($, items, () => remote)
@@ -192,7 +218,7 @@ export const register: Register = on => {
       id: 'checklist-sync',
       scope: 'session' as const,
       text:
-        "Jaxin has a checklist panel beside the chat, driven by the mcp__checklist__checklist tool. It is stored in the Google Sheet 'Oogi Checklist' and shared by all of Jaxin's chats. Keep it in sync every turn: when Jaxin says something is done, tick it; when a new task, reminder, deadline, gift or answer comes up in chat, add or edit it; when something is no longer needed, remove it. Read it first if unsure of ids. Date-only reminders (a deadline, an event, a payment landing, a cancel-by date) go on Jaxin's Google Calendar as an all-day or timed event with a popup reminder, not in the checklist; the checklist is for things he has to do. Mention in one short line what you changed in the checklist or calendar. This sync is pre-approved and needs no separate OK.",
+        "Jaxin has a checklist panel beside the chat, driven by the mcp__checklist__checklist tool. It is stored in the Google Sheet 'Oogi Checklist' and shared by all of Jaxin's chats. Keep it in sync every turn: when Jaxin says something is done, tick it; when a new task, reminder, deadline, gift or answer comes up in chat, add or edit it; when something is no longer needed, remove it. Read it first if unsure of ids. Date-only reminders (a deadline, an event, a payment landing, a cancel-by date) go on Jaxin's Google Calendar as an all-day or timed event with a popup reminder, not in the checklist; the checklist is for things he has to do. Mention in one short line what you changed in the checklist or calendar. This sync is pre-approved and needs no separate OK. Jaxin's goals live in the same sheet's 'Goals' tab (columns Goal, Now, Target, Unit, Deadline, Note; the panel draws a progress bar from Now/Target): book Grounded projects, get 1 trading payout, get fit before Guatemala (Jan 12), and have money for Guatemala and Christmas. When something in chat moves a goal (a project booked, a workout done, a payout, money set aside), update its Now cell with mcp__Google_Sheets__update_values. Every night at about 2am a scheduled wrap-up writes the day to the 'Oogi Daily Log' Google Doc (1jD0kvkKh52tCK2k5Nbg2FDE3ltCw_w6kQ2iqNKO-Dhs) and rebuilds the 'Today' area from calendar, email, goals and the day's chats.",
     }
     const sections = [...out.sections.filter(x => x.id !== 'checklist-sync' && x.id !== 'checklist-pending'), rule]
     if (await read($, pending)) {
@@ -251,14 +277,14 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Input } = $.ui.resolve(e)
+    const { Box, Text, Button, Input, Progress, Link } = $.ui.resolve(e)
     const list = await read($, items)
+    const goalList = await read($, goals)
     const nowMs = await $.clock.now()
     const done = list.filter(i => i.isDone).length
     const areas = [...new Set(list.map(i => i.area))]
-    const cols = Math.max(20, (e.props as { bodyColumns?: number }).bodyColumns ?? e.viewport?.columns ?? 40)
-    const barW = Math.max(10, cols - 4)
-    const filled = list.length ? Math.round((done / list.length) * barW) : 0
+    const money = (u: string) => u.includes('$')
+    const fmt = (n: number, u: string) => (money(u) ? `$${n.toLocaleString('en-CA')}` : String(n))
 
     const answer = (id: string, value: string) =>
       mutate($, l =>
@@ -279,11 +305,46 @@ export const register: Register = on => {
           </Text>
           <Button key="refresh" label="Refresh" onPress={() => void refresh($)} />
           </Box>
-          <Box flexDirection="row" marginTop={1}>
-            <Text color={DONE}>{'━'.repeat(filled)}</Text>
-            <Text dimColor>{'━'.repeat(barW - filled)}</Text>
+          <Box marginTop={1}>
+            <Progress
+              label="Checklist done"
+              value={done}
+              max={Math.max(1, list.length)}
+              valueText={`${list.length ? Math.round((done / list.length) * 100) : 0}%`}
+              color={DONE}
+            />
           </Box>
         </Box>
+        {goalList.length > 0 && (
+          <Box flexDirection="column" borderStyle="round" borderColor="#8a8f98" paddingX={1} paddingY={1} gap={1}>
+            <Box flexDirection="row" justifyContent="space-between">
+              <Text weight="bold">{'◎ '}Goals</Text>
+              <Link href={LOG_URL} label="Daily log" />
+            </Box>
+            {goalList.map((g, k) => {
+              const tint = GOAL_TINT[k % GOAL_TINT.length]
+              const d = dueLabel(g.deadline, nowMs)
+              const hasTarget = g.target > 0
+              const pct = hasTarget ? Math.min(100, Math.round((g.now / g.target) * 100)) : 0
+              return (
+                <Box key={`goal-${k}`} flexDirection="column">
+                  <Box flexDirection="row" justifyContent="space-between">
+                    <Text weight="semibold">{g.name}</Text>
+                    <Text size="footnote" color={tint}>
+                      {hasTarget ? `${fmt(g.now, g.unit)} / ${fmt(g.target, g.unit)} ${money(g.unit) ? '' : g.unit}`.trim() : 'set a target'}
+                    </Text>
+                  </Box>
+                  {hasTarget ? (
+                    <Progress label={g.name} value={g.now} max={g.target} valueText={`${pct}%`} color={tint} />
+                  ) : (
+                    <Text dimColor size="footnote">No target yet, tell Oogi a number</Text>
+                  )}
+                  {d && <Text dimColor size="footnote">{d.text === 'today' ? 'due today' : `by ${d.text}`}</Text>}
+                </Box>
+              )
+            })}
+          </Box>
+        )}
         {areas.map(area => {
           const rows = list.filter(i => i.area === area)
           const sorted = [...rows.filter(i => !i.isDone), ...rows.filter(i => i.isDone)]
